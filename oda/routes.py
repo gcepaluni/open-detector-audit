@@ -1,16 +1,19 @@
 """Routes: the ordinary things real writers do to a text before it reaches a detector.
 
-Every route takes a human-written English passage and returns the text a detector would see.
+Every route takes a human-written passage and returns the text a detector would see.
 The identity route is the baseline. Translation round trips mimic a writer who drafts in another
-language, or who passes their English through a translator to check it.
+language, or who passes their text through a translator to check it.
 
-Machine translation runs locally with Meta's NLLB-200 (no account, no data leaves the machine).
-NLLB-200 is licensed CC-BY-NC 4.0: non-commercial use only. Install the optional extra with
-`pip install open-detector-audit[mt]`.
+By default, local machine translation uses Meta's NLLB-200 (CC-BY-NC 4.0, non-commercial use only).
+For commercial audits or custom translation backends, pass `--translator-cmd` to plug in any script
+or API via `CommandTranslator`.
 """
 from __future__ import annotations
 
+import json
 import re
+import shlex
+import subprocess
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -60,6 +63,8 @@ class NLLBTranslator:
         self.max_length = max_length
 
     def translate(self, sents: list[str], src: str, tgt: str) -> list[str]:
+        if src not in NLLB_CODES or tgt not in NLLB_CODES:
+            raise ValueError(f"Unknown NLLB language code ({src} -> {tgt}). Known: {sorted(NLLB_CODES)}")
         self.tok.src_lang = NLLB_CODES[src]
         batch = self.tok(sents, return_tensors="pt", padding=True, truncation=True, max_length=self.max_length)
         out = self.model.generate(**batch, forced_bos_token_id=self.tok.convert_tokens_to_ids(NLLB_CODES[tgt]),
@@ -67,16 +72,51 @@ class NLLBTranslator:
         return self.tok.batch_decode(out, skip_special_tokens=True)
 
 
+class CommandTranslator:
+    """Runs a user-supplied translation command for commercial or custom backends.
+
+    Protocol: receives JSON `{"src": "...", "tgt": "...", "sentences": [...]}` on stdin
+    and prints a JSON list of translated strings (same length) on stdout.
+    """
+
+    def __init__(self, cmd: str, timeout: int = 180):
+        if not cmd:
+            raise ValueError("CommandTranslator requires a non-empty command")
+        self.argv = shlex.split(cmd, posix=True)
+        self.timeout = timeout
+
+    def translate(self, sents: list[str], src: str, tgt: str) -> list[str]:
+        payload = json.dumps({"src": src, "tgt": tgt, "sentences": sents}, ensure_ascii=False)
+        res = subprocess.run(
+            self.argv,
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=self.timeout,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Translator command failed ({res.returncode}): {res.stderr.strip()[:300]}")
+        out = json.loads(res.stdout.strip())
+        if not isinstance(out, list) or len(out) != len(sents) or not all(isinstance(x, str) for x in out):
+            raise ValueError("Translator command must print a JSON list of strings matching input length")
+        return out
+
+
 @dataclass
 class RoundTrip:
-    """English -> language -> English, paragraph breaks preserved, deterministic decoding."""
+    """Source language -> intermediate language -> source language, preserving paragraphs."""
     lang: str
     translator: Translator
+    source_lang: str = "en"
     name: str = ""
 
     def __post_init__(self):
-        if self.lang not in NLLB_CODES:
-            raise ValueError(f"Unknown language '{self.lang}'. Known: {sorted(NLLB_CODES)}")
+        if not self.lang:
+            raise ValueError("Language code cannot be empty")
+        if isinstance(self.translator, NLLBTranslator) and self.lang not in NLLB_CODES:
+            raise ValueError(f"Unknown NLLB language '{self.lang}'. Known: {sorted(NLLB_CODES)}")
         self.name = self.name or f"MT:{self.lang}"
 
     def _pass(self, text: str, src: str, tgt: str) -> str:
@@ -88,11 +128,13 @@ class RoundTrip:
         return "\n\n".join(out)
 
     def apply(self, text: str) -> str:
-        return self._pass(self._pass(text, "en", self.lang), self.lang, "en")
+        return self._pass(self._pass(text, self.source_lang, self.lang), self.lang, self.source_lang)
 
 
-def parse_routes(spec: str, translator_factory=None) -> list:
+def parse_routes(spec: str, translator_factory=None, translator_cmd: str | None = None) -> list:
     """'orig,mt:pt,mt:hi' -> route objects. The translator is loaded only if an MT route is asked for."""
+    if translator_factory is None and translator_cmd:
+        translator_factory = lambda: CommandTranslator(translator_cmd)
     routes, translator = [], None
     for token in [t.strip().lower() for t in spec.split(",") if t.strip()]:
         if token == "orig":

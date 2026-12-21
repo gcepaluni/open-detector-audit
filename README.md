@@ -2,53 +2,75 @@
 
 **Test an AI-text detector on your own human writers, in their languages, before you trust it.**
 
-AI-text detectors now help decide who is accused of cheating, which manuscripts are desk-rejected and which
-applicants look "inauthentic". They are mostly validated on native English prose. Schools, small journals and
-NGOs that serve people writing in a second language have no simple way to check whether a detector works for
-*their* people.
+AI-text detectors increasingly decide who is accused of cheating, which manuscripts are desk-rejected, and
+which applicants look "inauthentic". Most detectors are validated on native English prose. Universities,
+journals, compliance teams, and public institutions outside the English-speaking world rarely have an
+independent way to verify false-positive rates on their own writers, or to notice when a vendor silently
+updates a model behind an API.
 
-Open Detector Audit is a small, local-first tool that answers one question:
+Open Detector Audit is a small, vendor-neutral, local-first CLI tool that answers two questions:
 
-> If we run this detector on writing we know is human, how often does it accuse someone—and does that change
-> when the writing has passed through translation, as it does for many non-native writers?
+1. If we run a detector on writing we know is human, how often does it flag someone (overall and after
+   translation round trips)?
+2. Did the detector's false-positive rate shift after a vendor model update (`oda diff`)?
 
 ## How it works
 
-1. **Bring verified human writing.** A folder of `.txt` or `.md` files you know were written by people (for
-   example, essays written before 2022). Nothing is uploaded anywhere except, if you choose, to the detector
-   you are auditing.
-2. **Apply real-life routes.** `ORIG` (as written) and `MT:<lang>` (an English → language → English round trip
-   with Meta's NLLB-200 running locally, which mimics a writer drafting in another language).
-3. **Score and report.** Every flag is a false positive. The report gives false-positive rates per route
-   with 95% Wilson intervals, in plain language, plus a suggested fair-use policy.
+1. **Bring verified human writing.** Put `.txt` or `.md` files you know were written by people (for example,
+   essays written before 2022) in a folder. Nothing leaves your machine except, if you choose, calls to the
+   detector or translator you configure.
+2. **Apply real-world routes.** `ORIG` tests the text as written. `MT:<lang>` runs a round-trip translation
+   (`en -> lang -> en`) to approximate writers drafting or checking text across languages. By default it uses
+   local NLLB-200 (`[mt]` extra, non-commercial); for commercial audits, pass `--translator-cmd` to plug in
+   any commercial-licensed model or API (see `examples/translator_template.py`).
+3. **Score, report, and monitor drift.** Every flag on verified human prose is a false positive. `oda run`
+   outputs false-positive rates with 95% Wilson intervals in English, Portuguese, or Spanish (`--lang en|pt|es`).
+   `oda diff` compares two runs on matched passages with an exact McNemar test to flag silent model drift.
+
+## Quick start
 
 ```bash
-pip install -e ".[mt,dev]"          # the MT extra is only needed for translation routes
+pip install -e ".[dev]"        # core has zero runtime dependencies
+# Optional local NLLB-200 backend (CC-BY-NC 4.0, non-commercial):
+# pip install -e ".[mt,dev]"
 
 # Offline dry run with the mock detector (no key, no cost)
-oda run --texts examples/sample_texts --routes orig --detector mock
+oda run --texts examples/sample_texts --routes orig --detector mock --lang en
 
-# Real audit: wrap the detector you want to test in a small script (see examples/detector_template.py)
-# that reads a text on stdin and prints a score in [0, 1]. Keys stay in your environment.
-oda run --texts my_essays --routes orig,mt:pt,mt:hi --detector command --detector-cmd "python my_detector.py" --price-per-word 0.0005          # dry run: shows the cost
-oda run --texts my_essays --routes orig,mt:pt,mt:hi --detector command --detector-cmd "python my_detector.py" --price-per-word 0.0005 --confirm-spend
+# Portuguese or Spanish report
+oda run --texts examples/sample_texts --routes orig --detector mock --lang pt
+
+# Real audit with any vendor via a small stdin/stdout script (see examples/detector_template.py)
+oda run --texts my_essays --routes orig,mt:pt,mt:es \
+  --detector command --detector-cmd "python my_detector.py" \
+  --translator-cmd "python examples/translator_template.py" \
+  --price-per-word 0.0005                  # dry run: prints estimated cost
+oda run --texts my_essays --routes orig,mt:pt,mt:es \
+  --detector command --detector-cmd "python my_detector.py" \
+  --translator-cmd "python examples/translator_template.py" \
+  --price-per-word 0.0005 --confirm-spend  # runs the audit
+
+# Detect silent model drift between two audit runs
+oda diff --baseline audit_jan --current audit_feb --out drift_report.md
 ```
 
-Runs are resumable: scores are appended to `audit_out/scores.jsonl`, and re-running skips what is done.
-Re-run the same audit after a vendor update to catch silent changes in a model you do not control.
+Runs are resumable: scores append to `audit_out/scores.jsonl`, and re-running skips completed pairs.
 
 ## Status
 
-Version 0.1, a working prototype. It packages methods from the author's ongoing independent audits of
-AI-text detectors. The tool is vendor-neutral and ships no vendor-specific code. Planned next: speech-to-text
-routes (Whisper), grammar-editing routes, a simple desktop interface, and reports in Portuguese and Spanish.
+Version 0.2.0. Core pipeline (`oda run`), matched drift detection (`oda diff` with exact McNemar test),
+pluggable commercial translation backends (`--translator-cmd`), and multilingual reports (`en`, `pt`, `es`)
+are implemented with zero required runtime dependencies. Planned next: grammar-editing routes, speech-to-text
+routes, and evaluation harnesses for agentic workflows.
 
 ## Responsible use
 
-- This tool measures **false positives on human writing**. It is not a guide to evading detection, and it does
-  not include "humanizer" routes.
-- Do not upload writing you do not have the right to process. Get consent from the writers whose texts you audit.
-- NLLB-200 is licensed CC-BY-NC 4.0 (non-commercial use). The code in this repository is Apache-2.0.
+- This tool measures **false positives on human writing**. It is not an evasion guide and does not ship
+  "humanizer" routes.
+- Only audit writing you have the right to process, with writer consent where required.
+- The code in this repository is licensed Apache-2.0. The optional local NLLB-200 backend is licensed
+  CC-BY-NC 4.0 (non-commercial); use `--translator-cmd` with a commercially licensed backend for commercial
+  deployments.
 
 ## Suggested policy for institutions
 

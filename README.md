@@ -1,5 +1,7 @@
 # Open Detector Audit
 
+[![CI](https://github.com/gcepaluni/open-detector-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/gcepaluni/open-detector-audit/actions/workflows/ci.yml)
+
 **Test an AI-text detector on your own human writers, in their languages, before you trust it.**
 
 AI-text detectors increasingly decide who is accused of cheating, which manuscripts are desk-rejected, and
@@ -26,6 +28,17 @@ Open Detector Audit is a small, vendor-neutral, local-first CLI tool that answer
 3. **Score, report, and monitor drift.** Every flag on verified human prose is a false positive. `oda run`
    outputs false-positive rates with 95% Wilson intervals in English, Portuguese, or Spanish (`--lang en|pt|es`).
    `oda diff` compares two runs on matched passages with an exact McNemar test to flag silent model drift.
+
+## Em português
+
+O Open Detector Audit testa um detector de texto por IA nos textos de pessoas reais da sua instituição, nos idiomas delas, antes que o detector seja usado para acusar alguém. Ele mede quantas vezes o detector acusa texto escrito por humanos (falso positivo), inclusive depois de tradução, e avisa quando o fornecedor muda o modelo sem aviso (`oda diff`). Os relatórios saem em português, inglês ou espanhol. Veja um [exemplo de relatório](examples/sample_report_pt.md).
+
+## Who it is for
+
+- **Universities and exam boards** that use, or are about to buy, an AI-text detector and need its false-positive rate on their own students, including non-native writers.
+- **Journals and publishers** that screen manuscripts from authors outside the English-speaking world.
+- **Compliance and legal teams** that must document accuracy, robustness and monitoring of third-party AI tools (for example under the EU AI Act or Brazil's proposed AI law, PL 2338/2023).
+- **Researchers** who need a reproducible, vendor-neutral protocol with confidence intervals.
 
 ## Quick start
 
